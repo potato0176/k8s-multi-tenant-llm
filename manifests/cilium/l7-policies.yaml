@@ -1,0 +1,127 @@
+# Cilium L7 (HTTP-aware) Policies
+# These policies enforce HTTP-level controls on API traffic to LiteLLM
+# ensuring tenants can only access specific API endpoints.
+
+---
+# L7 policy for tenant-a: allow only chat completions and embeddings
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: l7-litellm-access
+  namespace: tenant-a
+spec:
+  endpointSelector:
+    matchLabels:
+      tenant: tenant-a
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: llm-platform
+            app: litellm
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP
+          rules:
+            http:
+              # Allow chat completions
+              - method: POST
+                path: /v1/chat/completions
+              # Allow embeddings
+              - method: POST
+                path: /v1/embeddings
+              # Allow health check
+              - method: GET
+                path: /health
+              # Allow key info check
+              - method: GET
+                path: /key/info
+              # Block admin endpoints (key generation, model management)
+
+---
+# L7 policy for tenant-b: premium tier with broader access
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: l7-litellm-access
+  namespace: tenant-b
+spec:
+  endpointSelector:
+    matchLabels:
+      tenant: tenant-b
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: llm-platform
+            app: litellm
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP
+          rules:
+            http:
+              - method: POST
+                path: /v1/chat/completions
+              - method: POST
+                path: /v1/embeddings
+              - method: POST
+                path: /v1/completions
+              - method: POST
+                path: /v1/images/generations
+              - method: GET
+                path: /health
+              - method: GET
+                path: /key/info
+              - method: GET
+                path: /spend/logs
+
+---
+# L7 policy for tenant-c: basic tier with minimal access
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: l7-litellm-access
+  namespace: tenant-c
+spec:
+  endpointSelector:
+    matchLabels:
+      tenant: tenant-c
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: llm-platform
+            app: litellm
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP
+          rules:
+            http:
+              - method: POST
+                path: /v1/chat/completions
+              - method: GET
+                path: /health
+
+---
+# LiteLLM proxy: accept traffic only from tenant namespaces
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: litellm-ingress-policy
+  namespace: llm-platform
+spec:
+  endpointSelector:
+    matchLabels:
+      app: litellm
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: tenant-a
+        - matchLabels:
+            io.kubernetes.pod.namespace: tenant-b
+        - matchLabels:
+            io.kubernetes.pod.namespace: tenant-c
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP

@@ -1,0 +1,66 @@
+# Cilium Helm values for multi-tenant LLM platform
+# Compatible with Cilium >= 1.16
+# Enables eBPF-based networking, Hubble observability, and L7 policy enforcement
+
+# Core settings
+cluster:
+  name: multi-tenant-llm
+
+# Enable Hubble for network observability
+hubble:
+  enabled: true
+  relay:
+    enabled: true
+  ui:
+    enabled: true
+  metrics:
+    enabled:
+      - dns
+      - drop
+      - tcp
+      - flow
+      - icmp
+      - http
+    serviceMonitor:
+      enabled: false
+
+# Enable bandwidth manager for rate limiting
+bandwidthManager:
+  enabled: true
+
+# Enable Envoy-based L7 load balancing
+loadBalancer:
+  l7:
+    backend: envoy
+
+# IP Address Management
+ipam:
+  mode: kubernetes
+
+# Enable Prometheus metrics for cilium-agent
+prometheus:
+  enabled: true
+  serviceMonitor:
+    enabled: false
+
+# Operator settings
+operator:
+  prometheus:
+    enabled: true
+    serviceMonitor:
+      enabled: false
+
+# Enable policy audit mode for debugging (set to false in production)
+policyAuditMode: false
+
+# Enable network policy enforcement
+enablePolicy: "default"
+
+# Enable eBPF-based masquerading
+bpf:
+  masquerade: true
+
+# Kubernetes-specific settings (for Kind)
+kubeProxyReplacement: "true"
+k8sServiceHost: "multi-tenant-llm-control-plane"
+k8sServicePort: "6443"

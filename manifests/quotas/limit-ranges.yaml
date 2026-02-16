@@ -1,0 +1,92 @@
+# Kubernetes LimitRanges for Multi-Tenant Defaults
+# Sets default resource limits and requests per container in each tenant namespace
+
+---
+# Tenant-A: Standard defaults
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: default-limits
+  namespace: tenant-a
+  labels:
+    tenant: tenant-a
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: "500m"
+        memory: "512Mi"
+      defaultRequest:
+        cpu: "100m"
+        memory: "128Mi"
+      max:
+        cpu: "2"
+        memory: "4Gi"
+        nvidia.com/gpu: "1"
+      min:
+        cpu: "50m"
+        memory: "64Mi"
+    - type: Pod
+      max:
+        cpu: "4"
+        memory: "8Gi"
+
+---
+# Tenant-B: Premium defaults
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: default-limits
+  namespace: tenant-b
+  labels:
+    tenant: tenant-b
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: "1"
+        memory: "1Gi"
+      defaultRequest:
+        cpu: "250m"
+        memory: "256Mi"
+      max:
+        cpu: "8"
+        memory: "16Gi"
+        nvidia.com/gpu: "2"
+      min:
+        cpu: "50m"
+        memory: "64Mi"
+    - type: Pod
+      max:
+        cpu: "16"
+        memory: "32Gi"
+
+---
+# Tenant-C: Basic defaults
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: default-limits
+  namespace: tenant-c
+  labels:
+    tenant: tenant-c
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: "250m"
+        memory: "256Mi"
+      defaultRequest:
+        cpu: "50m"
+        memory: "64Mi"
+      max:
+        cpu: "1"
+        memory: "2Gi"
+        nvidia.com/gpu: "1"
+      min:
+        cpu: "25m"
+        memory: "32Mi"
+    - type: Pod
+      max:
+        cpu: "2"
+        memory: "4Gi"

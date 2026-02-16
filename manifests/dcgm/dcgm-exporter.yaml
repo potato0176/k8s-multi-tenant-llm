@@ -1,0 +1,213 @@
+# DCGM Exporter DaemonSet
+# Deploys NVIDIA DCGM Exporter on GPU-capable nodes to export GPU metrics
+# For environments without GPUs, a simulated metrics exporter is also included.
+
+---
+# DCGM Exporter for nodes with actual NVIDIA GPUs
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: dcgm-exporter
+  namespace: monitoring
+  labels:
+    app: dcgm-exporter
+    component: gpu-monitoring
+spec:
+  selector:
+    matchLabels:
+      app: dcgm-exporter
+  template:
+    metadata:
+      labels:
+        app: dcgm-exporter
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9400"
+        prometheus.io/path: "/metrics"
+    spec:
+      nodeSelector:
+        # Only deploy on nodes with real GPUs
+        nvidia.com/gpu.present: "true"
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: dcgm-exporter
+          image: nvcr.io/nvidia/k8s/dcgm-exporter:3.3.0-3.2.0-ubuntu22.04
+          ports:
+            - containerPort: 9400
+              name: metrics
+          env:
+            - name: DCGM_EXPORTER_KUBERNETES
+              value: "true"
+            - name: DCGM_EXPORTER_LISTEN
+              value: ":9400"
+          securityContext:
+            runAsNonRoot: false
+            runAsUser: 0
+          volumeMounts:
+            - name: dcgm-counters
+              mountPath: /etc/dcgm-exporter/
+              readOnly: true
+      volumes:
+        - name: dcgm-counters
+          configMap:
+            name: dcgm-counters-config
+
+---
+# DCGM counters configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dcgm-counters-config
+  namespace: monitoring
+data:
+  counters.csv: |
+    # GPU utilization and performance metrics
+    DCGM_FI_DEV_GPU_UTIL,      gauge, GPU utilization (%).
+    DCGM_FI_DEV_MEM_COPY_UTIL, gauge, Memory utilization (%).
+    DCGM_FI_DEV_FB_FREE,       gauge, Framebuffer memory free (MiB).
+    DCGM_FI_DEV_FB_USED,       gauge, Framebuffer memory used (MiB).
+    DCGM_FI_DEV_GPU_TEMP,      gauge, GPU temperature (C).
+    DCGM_FI_DEV_POWER_USAGE,   gauge, Power draw (W).
+    DCGM_FI_DEV_SM_CLOCK,      gauge, SM clock frequency (MHz).
+    DCGM_FI_DEV_MEM_CLOCK,     gauge, Memory clock frequency (MHz).
+    DCGM_FI_PROF_GR_ENGINE_ACTIVE, gauge, Graphics engine active ratio.
+    DCGM_FI_PROF_DRAM_ACTIVE,  gauge, Memory bandwidth utilization ratio.
+    DCGM_FI_PROF_PIPE_TENSOR_ACTIVE, gauge, Tensor core utilization.
+    DCGM_FI_DEV_ENC_UTIL,      gauge, Encoder utilization (%).
+    DCGM_FI_DEV_DEC_UTIL,      gauge, Decoder utilization (%).
+
+---
+# Simulated DCGM Exporter for environments without GPUs (testing/development)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dcgm-exporter-simulator
+  namespace: monitoring
+  labels:
+    app: dcgm-exporter-simulator
+    component: gpu-monitoring-sim
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: dcgm-exporter-simulator
+  template:
+    metadata:
+      labels:
+        app: dcgm-exporter-simulator
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9400"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: simulator
+          image: python:3.11-slim
+          command:
+            - python
+            - -c
+            - |
+              from http.server import HTTPServer, BaseHTTPRequestHandler
+              import random, time, math
+
+              # Simulated per-tenant GPU usage tracking
+              TENANTS = {
+                  "tenant-a": {"gpu_quota": 25, "gpu_idx": "0"},
+                  "tenant-b": {"gpu_quota": 50, "gpu_idx": "0,1"},
+                  "tenant-c": {"gpu_quota": 25, "gpu_idx": "2"},
+              }
+
+              class MetricsHandler(BaseHTTPRequestHandler):
+                  def do_GET(self):
+                      if self.path != '/metrics':
+                          self.send_response(404)
+                          self.end_headers()
+                          return
+
+                      metrics = []
+                      timestamp = int(time.time() * 1000)
+
+                      # Simulate 4 GPUs
+                      for gpu_id in range(4):
+                          gpu_uuid = f"GPU-{gpu_id:04d}-SIMULATED"
+                          gpu_name = f"NVIDIA A100-SXM4-40GB"
+
+                          # Base utilization with some noise
+                          base_util = 30 + 20 * math.sin(time.time() / 60 + gpu_id)
+                          util = max(0, min(100, base_util + random.gauss(0, 5)))
+                          mem_util = max(0, min(100, util * 0.8 + random.gauss(0, 3)))
+                          mem_total = 40960  # 40GB
+                          mem_used = int(mem_total * mem_util / 100)
+                          mem_free = mem_total - mem_used
+                          temp = 45 + util * 0.3 + random.gauss(0, 2)
+                          power = 50 + util * 2.5 + random.gauss(0, 5)
+
+                          labels = f'gpu="{gpu_id}",UUID="{gpu_uuid}",device="{gpu_name}",modelName="{gpu_name}"'
+                          tenant_label = ""
+                          for t, cfg in TENANTS.items():
+                              if str(gpu_id) in cfg["gpu_idx"]:
+                                  tenant_label = f',tenant="{t}"'
+                                  break
+
+                          full_labels = labels + tenant_label
+                          metrics.extend([
+                              f'DCGM_FI_DEV_GPU_UTIL{{{full_labels}}} {util:.1f}',
+                              f'DCGM_FI_DEV_MEM_COPY_UTIL{{{full_labels}}} {mem_util:.1f}',
+                              f'DCGM_FI_DEV_FB_FREE{{{full_labels}}} {mem_free}',
+                              f'DCGM_FI_DEV_FB_USED{{{full_labels}}} {mem_used}',
+                              f'DCGM_FI_DEV_GPU_TEMP{{{full_labels}}} {temp:.1f}',
+                              f'DCGM_FI_DEV_POWER_USAGE{{{full_labels}}} {power:.1f}',
+                              f'DCGM_FI_DEV_SM_CLOCK{{{full_labels}}} {1200 + random.randint(-50, 50)}',
+                              f'DCGM_FI_DEV_MEM_CLOCK{{{full_labels}}} {1593 + random.randint(-20, 20)}',
+                              f'DCGM_FI_PROF_GR_ENGINE_ACTIVE{{{full_labels}}} {util/100:.3f}',
+                              f'DCGM_FI_PROF_DRAM_ACTIVE{{{full_labels}}} {mem_util/100:.3f}',
+                              f'DCGM_FI_PROF_PIPE_TENSOR_ACTIVE{{{full_labels}}} {util*0.6/100:.3f}',
+                          ])
+
+                      body = '\n'.join(metrics) + '\n'
+                      self.send_response(200)
+                      self.send_header('Content-Type', 'text/plain; version=0.0.4')
+                      self.end_headers()
+                      self.wfile.write(body.encode())
+
+                  def log_message(self, format, *args):
+                      pass  # Suppress request logging
+
+              server = HTTPServer(('0.0.0.0', 9400), MetricsHandler)
+              print("DCGM Simulator running on port 9400")
+              server.serve_forever()
+          ports:
+            - containerPort: 9400
+              name: metrics
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "200m"
+              memory: "128Mi"
+
+---
+# DCGM Exporter Service (for both real and simulated)
+apiVersion: v1
+kind: Service
+metadata:
+  name: dcgm-exporter
+  namespace: monitoring
+  labels:
+    app: dcgm-exporter
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "9400"
+spec:
+  type: NodePort
+  selector:
+    app: dcgm-exporter-simulator
+  ports:
+    - name: metrics
+      port: 9400
+      targetPort: 9400
+      nodePort: 30940

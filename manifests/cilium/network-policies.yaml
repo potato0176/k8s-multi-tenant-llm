@@ -1,0 +1,163 @@
+# Cilium Network Policies for Multi-Tenant Isolation
+# These policies enforce L3/L4 network isolation between tenant namespaces
+# and control access to shared platform services.
+
+---
+# Default deny all traffic within tenant-a namespace
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: tenant-a
+spec:
+  endpointSelector: {}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: tenant-a
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: tenant-a
+    # Allow DNS resolution
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    # Allow access to LiteLLM proxy in llm-platform namespace
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: llm-platform
+            app: litellm
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP
+
+---
+# Default deny all traffic within tenant-b namespace
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: tenant-b
+spec:
+  endpointSelector: {}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: tenant-b
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: tenant-b
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: llm-platform
+            app: litellm
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP
+
+---
+# Default deny all traffic within tenant-c namespace
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: tenant-c
+spec:
+  endpointSelector: {}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: tenant-c
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: tenant-c
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: llm-platform
+            app: litellm
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP
+
+---
+# Block cross-tenant traffic explicitly
+# Tenant-A cannot reach Tenant-B or Tenant-C
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: block-cross-tenant
+  namespace: tenant-a
+spec:
+  endpointSelector: {}
+  egressDeny:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: tenant-b
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: tenant-c
+
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: block-cross-tenant
+  namespace: tenant-b
+spec:
+  endpointSelector: {}
+  egressDeny:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: tenant-a
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: tenant-c
+
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: block-cross-tenant
+  namespace: tenant-c
+spec:
+  endpointSelector: {}
+  egressDeny:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: tenant-a
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: tenant-b

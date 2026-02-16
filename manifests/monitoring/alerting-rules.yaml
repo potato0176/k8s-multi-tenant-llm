@@ -1,0 +1,159 @@
+# Prometheus Alerting Rules for Multi-Tenant LLM Platform
+# Monitors GPU quotas, API rate limits, and budget thresholds
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-alerting-rules
+  namespace: monitoring
+  labels:
+    app: prometheus
+data:
+  gpu-alerts.yaml: |
+    groups:
+      - name: gpu_quota_alerts
+        rules:
+          # Alert when tenant GPU usage exceeds their quota
+          - alert: TenantGPUQuotaExceeded
+            expr: |
+              avg by (tenant) (DCGM_FI_DEV_GPU_UTIL{tenant!=""}) > 
+              on(tenant) group_left() 
+              (vector(25) and on() label_replace(vector(1), "tenant", "tenant-a", "", "")
+              or vector(50) and on() label_replace(vector(1), "tenant", "tenant-b", "", "")
+              or vector(25) and on() label_replace(vector(1), "tenant", "tenant-c", "", ""))
+            for: 5m
+            labels:
+              severity: warning
+              component: gpu
+            annotations:
+              summary: "Tenant {{ $labels.tenant }} GPU usage exceeds quota"
+              description: "GPU utilization for {{ $labels.tenant }} is {{ $value }}% which exceeds their allocated quota."
+
+          # Alert when GPU memory is near capacity
+          - alert: GPUMemoryHigh
+            expr: |
+              (DCGM_FI_DEV_FB_USED / (DCGM_FI_DEV_FB_USED + DCGM_FI_DEV_FB_FREE)) * 100 > 90
+            for: 5m
+            labels:
+              severity: critical
+              component: gpu
+            annotations:
+              summary: "GPU {{ $labels.gpu }} memory usage above 90%"
+              description: "GPU {{ $labels.gpu }} ({{ $labels.UUID }}) memory usage is at {{ $value }}%."
+
+          # Alert when GPU temperature is too high
+          - alert: GPUTemperatureHigh
+            expr: DCGM_FI_DEV_GPU_TEMP > 85
+            for: 2m
+            labels:
+              severity: critical
+              component: gpu
+            annotations:
+              summary: "GPU {{ $labels.gpu }} temperature above 85°C"
+              description: "GPU {{ $labels.gpu }} temperature is {{ $value }}°C."
+
+      - name: litellm_alerts
+        rules:
+          # Alert when a tenant exceeds API rate limit
+          - alert: TenantAPIRateLimitHit
+            expr: |
+              rate(litellm_request_total{status="429"}[5m]) > 0.1
+            for: 1m
+            labels:
+              severity: warning
+              component: api
+            annotations:
+              summary: "Tenant hitting rate limits"
+              description: "Rate limit (429) responses detected at {{ $value }}/s"
+
+          # Alert when tenant budget is nearly exhausted
+          - alert: TenantBudgetLow
+            expr: |
+              litellm_remaining_budget_metric < 10
+            for: 0s
+            labels:
+              severity: warning
+              component: budget
+            annotations:
+              summary: "Tenant budget running low"
+              description: "Remaining budget is ${{ $value }}."
+
+          # Alert when LiteLLM error rate is high
+          - alert: LiteLLMHighErrorRate
+            expr: |
+              rate(litellm_request_total{status=~"5.."}[5m]) / 
+              rate(litellm_request_total[5m]) > 0.05
+            for: 5m
+            labels:
+              severity: critical
+              component: api
+            annotations:
+              summary: "LiteLLM error rate above 5%"
+              description: "Server error rate is {{ $value | humanizePercentage }}."
+
+      - name: linkage_alerts
+        rules:
+          # CORE: Alert when GPU usage is high but API traffic is low (anomaly)
+          - alert: GPUAPILinkageAnomaly
+            expr: |
+              avg(DCGM_FI_DEV_GPU_UTIL) > 70 
+              and 
+              rate(litellm_request_total[5m]) < 0.01
+            for: 10m
+            labels:
+              severity: warning
+              component: linkage
+            annotations:
+              summary: "GPU usage high but no API traffic detected"
+              description: "GPU utilization is high but LiteLLM is not receiving requests. Possible unauthorized GPU usage."
+
+          # Alert when API traffic is high but GPU usage is suspiciously low
+          - alert: APIGPULinkageAnomaly
+            expr: |
+              rate(litellm_request_total[5m]) > 1 
+              and 
+              avg(DCGM_FI_DEV_GPU_UTIL) < 5
+            for: 10m
+            labels:
+              severity: info
+              component: linkage
+            annotations:
+              summary: "High API traffic but low GPU usage"
+              description: "LiteLLM is receiving requests but GPU utilization is very low. Requests may be cached or routing to external APIs."
+
+  prometheus.yaml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+
+    rule_files:
+      - /etc/prometheus/gpu-alerts.yaml
+
+    scrape_configs:
+      - job_name: 'dcgm-exporter'
+        static_configs:
+          - targets: ['dcgm-exporter.monitoring.svc.cluster.local:9400']
+
+      - job_name: 'litellm'
+        static_configs:
+          - targets: ['litellm-proxy.llm-platform.svc.cluster.local:4000']
+
+      - job_name: 'cilium-agent'
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: ['kube-system']
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_k8s_app]
+            regex: cilium
+            action: keep
+
+      - job_name: 'hubble'
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: ['kube-system']
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_k8s_app]
+            regex: hubble-relay
+            action: keep

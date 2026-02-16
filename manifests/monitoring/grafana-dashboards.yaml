@@ -1,0 +1,142 @@
+# Grafana Dashboard Definitions for Multi-Tenant LLM Platform
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboards
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "true"
+data:
+  multi-tenant-gpu-dashboard.json: |
+    {
+      "dashboard": {
+        "title": "Multi-Tenant GPU & LLM Monitoring",
+        "uid": "multi-tenant-gpu",
+        "timezone": "browser",
+        "refresh": "10s",
+        "panels": [
+          {
+            "title": "GPU Utilization by Tenant",
+            "type": "timeseries",
+            "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+            "targets": [
+              {
+                "expr": "avg by (tenant) (DCGM_FI_DEV_GPU_UTIL{tenant!=\"\"})",
+                "legendFormat": "{{tenant}}"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "percent",
+                "max": 100,
+                "thresholds": {
+                  "steps": [
+                    {"color": "green", "value": 0},
+                    {"color": "yellow", "value": 60},
+                    {"color": "red", "value": 80}
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "title": "GPU Memory Usage by Tenant",
+            "type": "timeseries",
+            "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+            "targets": [
+              {
+                "expr": "avg by (tenant) (DCGM_FI_DEV_FB_USED{tenant!=\"\"})",
+                "legendFormat": "{{tenant}} - Used (MiB)"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {"unit": "decmbytes"}
+            }
+          },
+          {
+            "title": "LiteLLM Requests per Tenant",
+            "type": "timeseries",
+            "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+            "targets": [
+              {
+                "expr": "rate(litellm_request_total[5m])",
+                "legendFormat": "{{method}} {{status}}"
+              }
+            ]
+          },
+          {
+            "title": "GPU Quota vs Actual Usage",
+            "type": "bargauge",
+            "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+            "targets": [
+              {
+                "expr": "avg by (tenant) (DCGM_FI_DEV_GPU_UTIL{tenant!=\"\"})",
+                "legendFormat": "{{tenant}} - Actual"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "percent",
+                "max": 100,
+                "thresholds": {
+                  "steps": [
+                    {"color": "green", "value": 0},
+                    {"color": "orange", "value": 50},
+                    {"color": "red", "value": 80}
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "title": "GPU Temperature",
+            "type": "gauge",
+            "gridPos": {"h": 6, "w": 8, "x": 0, "y": 16},
+            "targets": [
+              {
+                "expr": "DCGM_FI_DEV_GPU_TEMP",
+                "legendFormat": "GPU {{gpu}}"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {
+                "unit": "celsius",
+                "max": 100,
+                "thresholds": {
+                  "steps": [
+                    {"color": "green", "value": 0},
+                    {"color": "yellow", "value": 70},
+                    {"color": "red", "value": 85}
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "title": "GPU Power Draw",
+            "type": "timeseries",
+            "gridPos": {"h": 6, "w": 8, "x": 8, "y": 16},
+            "targets": [
+              {
+                "expr": "DCGM_FI_DEV_POWER_USAGE",
+                "legendFormat": "GPU {{gpu}} ({{tenant}})"
+              }
+            ],
+            "fieldConfig": {
+              "defaults": {"unit": "watt"}
+            }
+          },
+          {
+            "title": "API Rate Limit Hits (429s)",
+            "type": "stat",
+            "gridPos": {"h": 6, "w": 8, "x": 16, "y": 16},
+            "targets": [
+              {
+                "expr": "sum(rate(litellm_request_total{status=\"429\"}[5m]))",
+                "legendFormat": "429 Rate"
+              }
+            ]
+          }
+        ]
+      }
+    }

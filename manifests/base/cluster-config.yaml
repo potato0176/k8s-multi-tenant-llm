@@ -1,0 +1,51 @@
+# Kind cluster configuration for multi-tenant LLM platform
+# This creates a cluster with 1 control-plane and 2 worker nodes
+# simulating a production-like multi-node environment.
+apiVersion: kind.x-k8s.io/v1alpha4
+kind: Cluster
+name: multi-tenant-llm
+networking:
+  # Disable default CNI so Cilium can be installed
+  disableDefaultCNI: true
+  # Use a custom pod subnet for Cilium
+  podSubnet: "10.244.0.0/16"
+  serviceSubnet: "10.96.0.0/16"
+nodes:
+  - role: control-plane
+    kubeadmConfigPatches:
+      - |
+        kind: InitConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            node-labels: "node-role=control-plane"
+    extraPortMappings:
+      # LiteLLM proxy
+      - containerPort: 30400
+        hostPort: 4000
+        protocol: TCP
+      # Grafana
+      - containerPort: 30300
+        hostPort: 3000
+        protocol: TCP
+      # Prometheus
+      - containerPort: 30900
+        hostPort: 9090
+        protocol: TCP
+      # DCGM Exporter
+      - containerPort: 30940
+        hostPort: 9400
+        protocol: TCP
+  - role: worker
+    kubeadmConfigPatches:
+      - |
+        kind: JoinConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            node-labels: "node-role=gpu-worker,gpu-type=simulated"
+  - role: worker
+    kubeadmConfigPatches:
+      - |
+        kind: JoinConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            node-labels: "node-role=gpu-worker,gpu-type=simulated"

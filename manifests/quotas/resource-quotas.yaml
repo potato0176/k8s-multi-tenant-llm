@@ -1,0 +1,76 @@
+# Kubernetes ResourceQuotas for Multi-Tenant Isolation
+# Limits compute resources per tenant namespace
+
+---
+# Tenant-A: Standard tier
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: compute-quota
+  namespace: tenant-a
+  labels:
+    tenant: tenant-a
+    tier: standard
+spec:
+  hard:
+    requests.cpu: "2"
+    requests.memory: "4Gi"
+    limits.cpu: "4"
+    limits.memory: "8Gi"
+    # GPU quota (requires NVIDIA device plugin)
+    requests.nvidia.com/gpu: "1"
+    limits.nvidia.com/gpu: "1"
+    # Pod count limits
+    pods: "10"
+    services: "5"
+    configmaps: "10"
+    secrets: "10"
+    persistentvolumeclaims: "5"
+
+---
+# Tenant-B: Premium tier
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: compute-quota
+  namespace: tenant-b
+  labels:
+    tenant: tenant-b
+    tier: premium
+spec:
+  hard:
+    requests.cpu: "8"
+    requests.memory: "16Gi"
+    limits.cpu: "16"
+    limits.memory: "32Gi"
+    requests.nvidia.com/gpu: "2"
+    limits.nvidia.com/gpu: "2"
+    pods: "20"
+    services: "10"
+    configmaps: "20"
+    secrets: "20"
+    persistentvolumeclaims: "10"
+
+---
+# Tenant-C: Basic tier
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: compute-quota
+  namespace: tenant-c
+  labels:
+    tenant: tenant-c
+    tier: basic
+spec:
+  hard:
+    requests.cpu: "1"
+    requests.memory: "2Gi"
+    limits.cpu: "2"
+    limits.memory: "4Gi"
+    requests.nvidia.com/gpu: "1"
+    limits.nvidia.com/gpu: "1"
+    pods: "5"
+    services: "3"
+    configmaps: "5"
+    secrets: "5"
+    persistentvolumeclaims: "2"

@@ -1,0 +1,59 @@
+# LiteLLM Proxy ConfigMap
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: litellm-config
+  namespace: llm-platform
+  labels:
+    app: litellm
+    managed-by: multi-tenant-platform
+data:
+  config.yaml: |
+    model_list:
+      - model_name: "local/llama2"
+        litellm_params:
+          model: "ollama/llama2"
+          api_base: "http://ollama-service.llm-platform.svc.cluster.local:11434"
+          stream: true
+
+      - model_name: "gpt-3.5-turbo"
+        litellm_params:
+          model: "openai/gpt-3.5-turbo"
+          api_key: "os.environ/OPENAI_API_KEY"
+          rpm: 50
+          tpm: 100000
+
+      - model_name: "test/echo-model"
+        litellm_params:
+          model: "openai/test-model"
+          api_base: "http://mock-llm-service.llm-platform.svc.cluster.local:8080"
+          api_key: "test-key"
+
+    litellm_settings:
+      set_verbose: true
+      drop_params: true
+      max_budget: 1000
+      budget_duration: "30d"
+      cache: true
+      cache_params:
+        type: "local"
+        ttl: 600
+      success_callback: ["prometheus"]
+      failure_callback: ["prometheus"]
+
+    general_settings:
+      master_key: "os.environ/LITELLM_MASTER_KEY"
+
+---
+# LiteLLM Secrets
+apiVersion: v1
+kind: Secret
+metadata:
+  name: litellm-secrets
+  namespace: llm-platform
+  labels:
+    app: litellm
+type: Opaque
+stringData:
+  LITELLM_MASTER_KEY: "sk-master-key-change-in-production"
+  OPENAI_API_KEY: "sk-placeholder-replace-me"

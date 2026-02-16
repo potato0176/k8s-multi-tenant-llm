@@ -1,0 +1,49 @@
+# GPU Quota Configuration per Tenant
+# Maps tenants to GPU resources and usage limits
+# Used by the monitoring stack to enforce and alert on GPU quotas
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gpu-quota-config
+  namespace: monitoring
+  labels:
+    app: gpu-quota
+    managed-by: multi-tenant-platform
+data:
+  gpu-quotas.json: |
+    {
+      "tenants": {
+        "tenant-a": {
+          "gpu_quota_percent": 25,
+          "max_gpu_count": 1,
+          "allowed_gpu_indices": [0],
+          "max_gpu_memory_mb": 10240,
+          "max_power_watts": 100,
+          "priority": "standard",
+          "preemptible": false
+        },
+        "tenant-b": {
+          "gpu_quota_percent": 50,
+          "max_gpu_count": 2,
+          "allowed_gpu_indices": [0, 1],
+          "max_gpu_memory_mb": 20480,
+          "max_power_watts": 200,
+          "priority": "premium",
+          "preemptible": false
+        },
+        "tenant-c": {
+          "gpu_quota_percent": 25,
+          "max_gpu_count": 1,
+          "allowed_gpu_indices": [2],
+          "max_gpu_memory_mb": 10240,
+          "max_power_watts": 100,
+          "priority": "basic",
+          "preemptible": true
+        }
+      },
+      "global": {
+        "total_gpu_count": 4,
+        "overcommit_ratio": 1.0,
+        "scheduling_policy": "strict-quota"
+      }
+    }

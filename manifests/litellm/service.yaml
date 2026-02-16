@@ -1,0 +1,42 @@
+# LiteLLM Proxy Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: litellm-proxy
+  namespace: llm-platform
+  labels:
+    app: litellm
+    component: proxy
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "4000"
+spec:
+  type: NodePort
+  selector:
+    app: litellm
+    component: proxy
+  ports:
+    - name: http
+      port: 4000
+      targetPort: 4000
+      nodePort: 30400
+      protocol: TCP
+
+---
+# Mock LLM Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: mock-llm-service
+  namespace: llm-platform
+  labels:
+    app: mock-llm
+spec:
+  type: ClusterIP
+  selector:
+    app: mock-llm
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      protocol: TCP
