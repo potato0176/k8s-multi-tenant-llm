@@ -1,292 +1,218 @@
-# K8s Multi-Tenant LLM Platform with Cilium & LiteLLM
+# K8s Multi-Tenant LLM Platform
 
-## 🏗️ Architecture Overview
-
-A Kubernetes-based multi-tenant prototype environment integrating **Cilium** (eBPF networking & API gateway), **LiteLLM** (unified LLM proxy), and **DCGM** (GPU monitoring) to achieve **compute quota and API traffic linkage** verification.
+Kubernetes 多租戶 LLM 平台，整合 Cilium eBPF 網路、LiteLLM API Gateway、DCGM GPU 監控。
 
 ```
-┌─────────────────────────────────────────────────────────────────────┐
-│                        K8s Cluster                                  │
-│                                                                     │
-│  ┌──────────────┐    ┌──────────────────┐    ┌──────────────────┐  │
-│  │  Tenant-A NS │    │   Tenant-B NS    │    │  Tenant-C NS     │  │
-│  │              │    │                  │    │                  │  │
-│  │  Budget: 100 │    │  Budget: 200     │    │  Budget: 50      │  │
-│  │  RPM: 10     │    │  RPM: 20         │    │  RPM: 5          │  │
-│  │  GPU: 25%    │    │  GPU: 50%        │    │  GPU: 25%        │  │
-│  └──────┬───────┘    └───────┬──────────┘    └───────┬──────────┘  │
-│         │                    │                       │              │
-│         └────────────┬───────┴───────────────────────┘              │
-│                      ▼                                              │
-│  ┌──────────────────────────────────────────────────────────────┐   │
-│  │              Cilium API Gateway (eBPF)                       │   │
-│  │  • L7 Policy Enforcement   • Rate Limiting                  │   │
-│  │  • Network Isolation       • Traffic Observability           │   │
-│  └──────────────────────────┬───────────────────────────────────┘   │
-│                             ▼                                       │
-│  ┌──────────────────────────────────────────────────────────────┐   │
-│  │              LiteLLM Proxy (API Gateway)                     │   │
-│  │  • Per-Tenant API Keys    • Budget Control                   │   │
-│  │  • Model Routing          • Rate Limiting (RPM/TPM)          │   │
-│  │  • Usage Tracking         • Spend Monitoring                 │   │
-│  └──────────────────────────┬───────────────────────────────────┘   │
-│                             ▼                                       │
-│  ┌─────────────────┐  ┌─────────────────┐  ┌──────────────────┐    │
-│  │   vLLM / Ollama │  │   vLLM / Ollama │  │  External LLM    │    │
-│  │   (GPU Node 1)  │  │   (GPU Node 2)  │  │  (OpenAI, etc.)  │    │
-│  └────────┬────────┘  └────────┬────────┘  └──────────────────┘    │
-│           │                    │                                     │
-│  ┌────────┴────────────────────┴──────────────────────────────┐     │
-│  │          DCGM Exporter (GPU Metrics)                       │     │
-│  │  • GPU Utilization    • Memory Usage                       │     │
-│  │  • Power Consumption  • Per-Process Tracking               │     │
-│  └────────────────────────┬───────────────────────────────────┘     │
-│                           ▼                                         │
-│  ┌──────────────────────────────────────────────────────────────┐   │
-│  │      Prometheus + Grafana (Observability Stack)              │   │
-│  │  • DCGM Metrics       • LiteLLM Metrics                    │   │
-│  │  • Cilium Hubble      • Custom Alerts                       │   │
-│  └──────────────────────────────────────────────────────────────┘   │
-│                                                                     │
-└─────────────────────────────────────────────────────────────────────┘
+[租戶 Pod] ── Cilium L3/L4/L7 ── LiteLLM Proxy ── LLM Backend ── GPU
+                    │                    │                 │
+              Hubble 指標          花費/限速追蹤       DCGM Exporter
+                    └──────── Prometheus + Grafana ───────┘
 ```
 
-## 📋 Table of Contents
+---
 
-- [Prerequisites](#prerequisites)
-- [Quick Start](#quick-start)
-- [Project Structure](#project-structure)
-- [Component Details](#component-details)
-- [Multi-Tenancy Design](#multi-tenancy-design)
-- [Verification & Testing](#verification--testing)
-- [API Reference](#api-reference)
-- [Cleanup](#cleanup)
+## 環境需求
 
-## Prerequisites
+| 工具 | 安裝指令 | 用途 |
+|------|----------|------|
+| Docker Desktop | [下載安裝](https://www.docker.com/products/docker-desktop/) | 容器運行（需啟用 WSL2 後端） |
+| kubectl | `winget install Kubernetes.kubectl` | K8s CLI |
+| Helm | `winget install Helm.Helm` | 套件管理 |
+| Kind | `winget install Kubernetes.kind` | 本地 K8s 叢集 |
+| Python 3.11+ | [下載安裝](https://www.python.org/downloads/) | 腳本與測試 |
 
-| Tool | Version | Purpose |
-|------|---------|---------|
-| Docker Desktop / Rancher Desktop | Latest | Container runtime |
-| kubectl | >= 1.28 | K8s CLI |
-| Helm | >= 3.12 | Package manager |
-| kind / minikube | Latest | Local K8s cluster |
-| Python | >= 3.10 | Scripts & testing |
-| cilium-cli | >= 0.15 | Cilium management |
+安裝 Python 依賴：
 
-### Optional (for GPU testing)
-| Tool | Version | Purpose |
-|------|---------|---------|
-| NVIDIA Driver | >= 535 | GPU support |
-| nvidia-container-toolkit | Latest | GPU in containers |
-| NVIDIA GPU Operator | Latest | K8s GPU management |
+```powershell
+pip install rich pytest requests pyyaml
+```
 
-## Quick Start
+> **⚠️ Windows 注意事項**
+> - Docker Desktop 必須使用 **WSL2 後端**（Windows Home 不支援 Hyper-V）
+> - 專案路徑**不能包含中文**，Kind 無法處理非 ASCII 路徑
+> - 推薦路徑：`D:\work_shop\k8s-multi-tenant-llm`
 
-```bash
-# 1. Clone the repository
+---
+
+## 快速開始
+
+### 1. 取得專案
+
+```powershell
 git clone https://github.com/<your-username>/k8s-multi-tenant-llm.git
 cd k8s-multi-tenant-llm
-
-# 2. Install Python dependencies
-pip install -r requirements.txt
-
-# 3. Create the cluster and deploy all components
-python scripts/deploy.py setup-all
-
-# 4. Verify the deployment
-python scripts/deploy.py verify
-
-# 5. Run the multi-tenant demo
-python scripts/tenant_demo.py
-
-# 6. Run validation tests
-python scripts/validate.py
 ```
 
-## Project Structure
+### 2. 一鍵部署
+
+```powershell
+python scripts/deploy.py setup-all
+```
+
+此命令依序執行：建立 Kind 叢集 → 建立命名空間 → 安裝 Cilium → 套用資源配額 → 部署 LiteLLM（含 PostgreSQL）→ 部署 DCGM Exporter → 部署監控堆疊
+
+### 3. 確認 Pod 狀態
+
+```powershell
+kubectl get pods -A
+```
+
+預期結果（所有 Pod 為 Running）：
+
+```
+llm-platform   litellm-db-xxx          1/1   Running
+llm-platform   litellm-proxy-xxx       1/1   Running
+llm-platform   litellm-proxy-xxx       1/1   Running
+llm-platform   mock-llm-service-xxx    1/1   Running
+monitoring     dcgm-exporter-sim-xxx   1/1   Running
+kube-system    cilium-xxx              1/1   Running
+```
+
+### 4. 執行 Demo
+
+```powershell
+python scripts/tenant_demo.py
+```
+
+Demo 會自動執行 8 項驗證：API Key 生成、LLM 請求、限速測試、預算追蹤、GPU 指標、隔離驗證、資源配額、網路策略。
+
+### 5. 執行測試
+
+```powershell
+python scripts/validate.py
+python -m pytest tests/test_multi_tenant.py -v
+```
+
+預期結果：19 項測試全部通過。
+
+---
+
+## 專案結構
 
 ```
 k8s-multi-tenant-llm/
-├── README.md                          # This file
-├── requirements.txt                   # Python dependencies
-├── .gitignore                         # Git ignore rules
 ├── manifests/
-│   ├── base/
-│   │   └── cluster-config.yaml        # Kind cluster configuration
-│   ├── namespaces/
-│   │   └── tenants.yaml               # Tenant namespace definitions
-│   ├── cilium/
-│   │   ├── cilium-values.yaml         # Cilium Helm values
-│   │   ├── network-policies.yaml      # L3/L4 network policies
-│   │   └── l7-policies.yaml           # L7 HTTP-aware policies
-│   ├── litellm/
-│   │   ├── deployment.yaml            # LiteLLM proxy deployment
-│   │   ├── configmap.yaml             # LiteLLM configuration
-│   │   ├── service.yaml               # LiteLLM service
-│   │   └── virtualserver.yaml         # LiteLLM ingress config
-│   ├── dcgm/
-│   │   ├── dcgm-exporter.yaml         # DCGM GPU metrics exporter
-│   │   └── gpu-quota-configmap.yaml   # Per-tenant GPU quota config
-│   ├── monitoring/
-│   │   ├── prometheus-values.yaml     # Prometheus configuration
-│   │   ├── grafana-dashboards.yaml    # Grafana dashboard definitions
-│   │   └── alerting-rules.yaml        # Prometheus alerting rules
-│   └── quotas/
-│       ├── resource-quotas.yaml       # K8s ResourceQuota per tenant
-│       └── limit-ranges.yaml          # K8s LimitRange per tenant
+│   ├── base/           cluster-config.yaml（Kind 叢集配置）
+│   ├── namespaces/     tenants.yaml（租戶命名空間）
+│   ├── cilium/         cilium-values.yaml, network-policies.yaml, l7-policies.yaml
+│   ├── litellm/        deployment.yaml, configmap.yaml, service.yaml
+│   ├── dcgm/           dcgm-exporter.yaml, gpu-quota-configmap.yaml
+│   ├── monitoring/     prometheus-values.yaml, grafana-dashboards.yaml
+│   └── quotas/         resource-quotas.yaml, limit-ranges.yaml
 ├── scripts/
-│   ├── deploy.py                      # Main deployment orchestrator
-│   ├── tenant_demo.py                 # Multi-tenant demo script
-│   └── validate.py                    # Validation & testing script
-├── configs/
-│   └── litellm_config.yaml            # LiteLLM proxy config file
+│   ├── deploy.py           部署編排器
+│   ├── tenant_demo.py      多租戶 Demo（stdin pipe 版）
+│   └── validate.py         驗證腳本
 ├── tests/
-│   └── test_multi_tenant.py           # Pytest-based integration tests
+│   └── test_multi_tenant.py    Pytest 整合測試（19 項）
+├── configs/
+│   ├── litellm_config.yaml     LiteLLM 配置
+│   └── tenant_keys.json        生成的租戶金鑰
 └── docs/
-    └── DESIGN.md                      # Detailed design document
+    └── DESIGN.md               設計文件
 ```
 
-## Component Details
+---
 
-### 1. Cilium (eBPF Network & Security)
+## 租戶配置
 
-Cilium provides eBPF-based networking with:
-- **Network Isolation**: Each tenant namespace is isolated via `CiliumNetworkPolicy`
-- **L7 Policy**: HTTP-aware policies control API access patterns
-- **Rate Limiting**: Per-tenant rate limits at the network level
-- **Hubble**: Full network observability and flow logging
+| 租戶 | 層級 | GPU 配額 | RPM 限制 | 月預算 | API 權限 |
+|------|------|----------|----------|--------|----------|
+| tenant-a | 標準版 | 25% | 10 | $100 | 對話、嵌入 |
+| tenant-b | 進階版 | 50% | 20 | $200 | 對話、嵌入、圖像、花費日誌 |
+| tenant-c | 基本版 | 25% | 5 | $50 | 僅對話 |
 
-### 2. LiteLLM (Unified LLM Proxy)
+---
 
-LiteLLM acts as the API gateway for LLM access:
-- **Per-Tenant API Keys**: Each tenant gets unique keys with budget limits
-- **Rate Limiting**: Configurable RPM (requests per minute) and TPM (tokens per minute)
-- **Model Routing**: Route different tenants to different model backends
-- **Spend Tracking**: Real-time budget monitoring and enforcement
+## 手動操作指南
 
-### 3. DCGM Exporter (GPU Monitoring)
+> **重要：** 在 Windows + Kind + WSL2 環境下，`port-forward` 無法正常運作。所有 API 操作請使用 `kubectl exec` stdin pipe 方式。
 
-NVIDIA DCGM provides GPU-level observability:
-- **GPU Utilization**: Per-GPU and per-process utilization tracking
-- **Memory Monitoring**: GPU memory allocation and usage
-- **Power & Temperature**: Hardware health metrics
-- **Prometheus Integration**: All metrics exposed for alerting
+### 查看 LiteLLM 健康狀態
 
-### 4. Monitoring Stack (Prometheus + Grafana)
-
-Unified observability:
-- **Prometheus**: Collects metrics from DCGM, LiteLLM, and Cilium
-- **Grafana**: Pre-built dashboards for multi-tenant GPU & API monitoring
-- **Alerting**: Rules that trigger when tenants exceed quotas
-
-## Multi-Tenancy Design
-
-### Tenant Isolation Layers
-
-| Layer | Mechanism | Purpose |
-|-------|-----------|---------|
-| **Namespace** | K8s Namespaces | Logical isolation |
-| **Network** | Cilium CiliumNetworkPolicy | Traffic isolation |
-| **Compute** | ResourceQuota + LimitRange | CPU/Memory/GPU limits |
-| **API** | LiteLLM API Keys + Budgets | LLM access control |
-| **Observability** | Prometheus labels | Per-tenant metrics |
-
-### Default Tenant Configuration
-
-| Tenant | Namespace | GPU Quota | RPM Limit | Monthly Budget |
-|--------|-----------|-----------|-----------|----------------|
-| tenant-a | tenant-a | 25% (1 GPU) | 10 | $100 |
-| tenant-b | tenant-b | 50% (2 GPU) | 20 | $200 |
-| tenant-c | tenant-c | 25% (1 GPU) | 5 | $50 |
-
-## Verification & Testing
-
-### Automated Validation
-
-```bash
-# Run all validation checks
-python scripts/validate.py
-
-# Checks performed:
-# ✅ Namespace isolation verification
-# ✅ Cilium network policy enforcement
-# ✅ LiteLLM rate limiting validation
-# ✅ GPU quota monitoring verification
-# ✅ Cross-tenant traffic blocked
-# ✅ Budget enforcement testing
+```powershell
+echo "import urllib.request; print(urllib.request.urlopen('http://localhost:4000/health').read().decode())" | kubectl exec -i -n llm-platform deploy/litellm-proxy -c litellm -- python -u
 ```
 
-### Manual Verification
+### 手動產生 API Key
 
-```bash
-# Check Cilium status
-cilium status
-cilium hubble observe --namespace tenant-a
-
-# Check LiteLLM health
-curl http://localhost:4000/health
-
-# Check DCGM metrics
-curl http://localhost:9400/metrics | grep DCGM
-
-# Check tenant quotas
-kubectl describe resourcequota -n tenant-a
-kubectl describe resourcequota -n tenant-b
+```powershell
+echo "import urllib.request,json; req=urllib.request.Request('http://localhost:4000/key/generate',headers={'Authorization':'Bearer sk-master-key-change-in-production','Content-Type':'application/json'},data=json.dumps({'models':['test/echo-model'],'max_budget':100,'rpm_limit':10,'metadata':{'tenant':'tenant-x'}}).encode()); print(urllib.request.urlopen(req).read().decode())" | kubectl exec -i -n llm-platform deploy/litellm-proxy -c litellm -- python -u
 ```
 
-## API Reference
+### 查看資源配額
 
-### Create Tenant API Key
-```bash
-curl -X POST http://localhost:4000/key/generate \
-  -H "Authorization: Bearer sk-master-key" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "models": ["gpt-3.5-turbo", "ollama/llama2"],
-    "max_budget": 100,
-    "budget_duration": "30d",
-    "max_parallel_requests": 5,
-    "tpm_limit": 10000,
-    "rpm_limit": 10,
-    "metadata": {"tenant": "tenant-a"}
-  }'
+```powershell
+kubectl describe resourcequota compute-quota -n tenant-a
+kubectl describe resourcequota compute-quota -n tenant-b
+kubectl describe resourcequota compute-quota -n tenant-c
 ```
 
-### Query LLM as Tenant
-```bash
-curl -X POST http://localhost:4000/v1/chat/completions \
-  -H "Authorization: Bearer <tenant-api-key>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "gpt-3.5-turbo",
-    "messages": [{"role": "user", "content": "Hello!"}]
-  }'
+### 查看網路策略
+
+```powershell
+kubectl get cnp -A
 ```
 
-### Check Tenant Spend
-```bash
-curl http://localhost:4000/key/info \
-  -H "Authorization: Bearer <tenant-api-key>"
+### 查看 GPU 指標
+
+```powershell
+echo "import urllib.request; print(urllib.request.urlopen('http://localhost:9400/metrics').read().decode())" | kubectl exec -i -n monitoring deploy/dcgm-exporter-simulator -c simulator -- python -u
 ```
 
-## Cleanup
+---
 
-```bash
-# Remove everything
-python scripts/deploy.py cleanup
+## Windows 已知問題與解法
 
-# Or manually
+| 問題 | 原因 | 解法 |
+|------|------|------|
+| Kind 建立叢集失敗 | 路徑含中文字元 | 專案放在純英文路徑 |
+| `port-forward` 回傳空白 | Kind + WSL2 網路限制 | 改用 `kubectl exec -i` stdin pipe |
+| `kubectl cp` 失敗 | Windows 反斜線路徑不支援 | 改用 stdin pipe 傳送腳本 |
+| PowerShell 引號錯誤 | 嵌套引號被 PowerShell 破壞 | 用 Python `subprocess(input=...)` |
+| Cilium 安裝失敗 | Helm 參數已棄用 | 移除 `proxy.prometheus`，改 `kubeProxyReplacement: "true"` |
+| LiteLLM CrashLoop | 需要 PostgreSQL | 加入 PostgreSQL 16 Sidecar 部署 |
+
+---
+
+## 清除環境
+
+```powershell
+# 刪除整個叢集
 kind delete cluster --name multi-tenant-llm
+
+# 或透過腳本
+python scripts/deploy.py cleanup
+```
+
+---
+
+## 測試結果
+
+```
+tests/test_multi_tenant.py::TestNamespaceIsolation::test_tenant_namespaces_exist    PASSED
+tests/test_multi_tenant.py::TestNamespaceIsolation::test_tenant_labels              PASSED
+tests/test_multi_tenant.py::TestNamespaceIsolation::test_resource_quotas            PASSED
+tests/test_multi_tenant.py::TestNamespaceIsolation::test_limit_ranges               PASSED
+tests/test_multi_tenant.py::TestCilium::test_cilium_running                         PASSED
+tests/test_multi_tenant.py::TestCilium::test_network_policies_exist                 PASSED
+tests/test_multi_tenant.py::TestCilium::test_l7_policies                            PASSED
+tests/test_multi_tenant.py::TestLiteLLM::test_health                                PASSED
+tests/test_multi_tenant.py::TestLiteLLM::test_key_generation                        PASSED
+tests/test_multi_tenant.py::TestLiteLLM::test_chat_completion                       PASSED
+tests/test_multi_tenant.py::TestLiteLLM::test_invalid_key_rejected                  PASSED
+tests/test_multi_tenant.py::TestLiteLLM::test_budget_tracking                       PASSED
+tests/test_multi_tenant.py::TestRateLimiting::test_rate_limit_enforcement           PASSED
+tests/test_multi_tenant.py::TestDCGM::test_dcgm_pod_running                         PASSED
+tests/test_multi_tenant.py::TestDCGM::test_gpu_metrics                              PASSED
+tests/test_multi_tenant.py::TestDCGM::test_tenant_labels_in_metrics                 PASSED
+tests/test_multi_tenant.py::TestComputeAPILinkage::test_gpu_tenant_attribution      PASSED
+tests/test_multi_tenant.py::TestComputeAPILinkage::test_api_requests_tenant_scoped  PASSED
+tests/test_multi_tenant.py::TestComputeAPILinkage::test_independent_budgets         PASSED
+
+========================= 19 passed in 32.12s =========================
 ```
 
 ## License
 
-MIT License - See [LICENSE](LICENSE) for details.
-
-## Contributing
-
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
+MIT
